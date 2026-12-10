@@ -20,6 +20,7 @@
             pkgs.freerdp
             pkgs.libisoburn
             pkgs.openssh
+            pkgs.curl
             pkgs.zstd
             pkgs.coreutils
           ] ++ pkgs.lib.optionals (!isDarwin) [
@@ -29,7 +30,7 @@
           ];
           winlab = pkgs.python3Packages.buildPythonApplication {
             pname = "winlab";
-            version = "0.1.0";
+            version = "0.1.1";
             pyproject = true;
             src = ./.;
             build-system = [ pkgs.python3Packages.setuptools ];

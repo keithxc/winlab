@@ -19,6 +19,22 @@ MIB = 1024 ** 2
 SCHEMA_VERSION = 1
 VM_PROCESS_PREFIXES = ('qemu-system-', 'qemu-kvm', 'emulator')
 VM_PROCESS_EXACT = {'VirtualBoxVM', 'VBoxHeadless'}
+STANDING_DAEMON_MARKERS = (
+    'org.nixos.linux-builder',
+    '/var/lib/linux-builder/',
+)
+
+
+def _is_ignored_daemon(cmdline_text):
+    for marker in STANDING_DAEMON_MARKERS:
+        if marker in cmdline_text:
+            return True
+    extra = os.environ.get('WINLAB_IGNORE_VM_SUBSTR', '').strip()
+    if extra:
+        for tok in (t.strip() for t in extra.split(',') if t.strip()):
+            if tok in cmdline_text:
+                return True
+    return False
 
 
 class LabError(RuntimeError):
@@ -173,7 +189,7 @@ def active_machines(proc_root='/proc'):
                     or bare in VM_PROCESS_EXACT
                     or (bare == 'tart' and b'run' in args)
                 )
-                if is_vm:
+                if is_vm and not _is_ignored_daemon(' '.join(os.fsdecode(a) for a in args)):
                     ident = proc_identity(int(entry.name), proc_root=proc_root)
                     if ident:
                         found.append({'pid': int(entry.name), 'executable': exe, 'identity': ident})
@@ -181,7 +197,7 @@ def active_machines(proc_root='/proc'):
                 continue
         return found
 
-    res = subprocess.run(['ps', '-axo', 'pid=,args='], text=True, capture_output=True, check=False)
+    res = subprocess.run(['ps', '-ww', '-axo', 'pid=,args='], text=True, capture_output=True, check=False)
     for line in res.stdout.splitlines():
         parts = line.strip().split(None, 1)
         if len(parts) < 2 or not parts[0].isdigit():
@@ -195,7 +211,7 @@ def active_machines(proc_root='/proc'):
             or bare in VM_PROCESS_EXACT
             or (bare == 'tart' and 'run' in tokens[1:])
         )
-        if is_vm:
+        if is_vm and not _is_ignored_daemon(parts[1]):
             ident = proc_identity(pid)
             if ident:
                 found.append({'pid': pid, 'executable': exe, 'identity': ident})

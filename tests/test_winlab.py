@@ -13,6 +13,7 @@ from winlab.debloat import BLOAT_APPX_PATTERNS, DISABLE_SERVICES, build_debloat_
 from winlab.gui import build_rdp_command, resolve_viewer_binary, shared_dir_path
 from winlab.host import (
     LabError,
+    _is_ignored_daemon,
     check_memory_budget,
     digest_file,
     parse_vm_stat_available,
@@ -97,6 +98,14 @@ class TestHostGuards(unittest.TestCase):
                 with self.assertRaises(LabError):
                     with reserve_locks([lock_a]):
                         pass
+
+    def test_ignored_standing_daemons(self):
+        self.assertTrue(_is_ignored_daemon('qemu-system-aarch64 -drive file=/private/var/lib/linux-builder/nixos.qcow2'))
+        self.assertTrue(_is_ignored_daemon('qemu-system-aarch64 -drive file=/run/org.nixos.linux-builder/store.img'))
+        self.assertFalse(_is_ignored_daemon('qemu-system-aarch64 -name winlab-dev -m 8192'))
+        with mock.patch.dict(os.environ, {'WINLAB_IGNORE_VM_SUBSTR': 'orbstack,colima'}):
+            self.assertTrue(_is_ignored_daemon('qemu-system-aarch64 -name colima-vm'))
+            self.assertFalse(_is_ignored_daemon('qemu-system-aarch64 -name winlab-dev'))
 
 
 class TestQemuBuilder(unittest.TestCase):

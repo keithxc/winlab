@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import urllib.request
 
+from winlab import __version__
 from winlab.debloat import build_debloat_script, parse_debloat_report
 from winlab.host import (
     LabError,
@@ -34,10 +35,18 @@ def cmd_fetch_virtio(args, lab_root):
         return 0
     tmp = target.with_name('virtio-win.iso.part')
     url = args.url or VIRTIO_WIN_STABLE_URL
+    curl = shutil.which('curl')
     try:
-        req = urllib.request.Request(url, headers={'User-Agent': 'winlab/0.1.0'})
-        with urllib.request.urlopen(req, timeout=120) as resp, tmp.open('wb') as out:
-            shutil.copyfileobj(resp, out, length=4 * 1024 * 1024)
+        if curl:
+            subprocess.run(
+                [curl, '-fL', '--retry', '3', '--retry-delay', '2', '-C', '-',
+                 '-A', f'winlab/{__version__}', '-o', str(tmp), url],
+                check=True,
+            )
+        else:
+            req = urllib.request.Request(url, headers={'User-Agent': f'winlab/{__version__}'})
+            with urllib.request.urlopen(req, timeout=120) as resp, tmp.open('wb') as out:
+                shutil.copyfileobj(resp, out, length=4 * 1024 * 1024)
         tmp.replace(target)
     finally:
         if tmp.exists():
