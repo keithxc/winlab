@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+dist/
+build/
+result
+result-*
+.DS_Store
+*.qcow2
+*.raw
+*.img
+*.iso
+*.fd
+*.ppm
+*.log
