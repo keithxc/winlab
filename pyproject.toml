@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "winlab"
-version = "0.1.1"
+version = "0.1.2"
 description = "Reproducible, debloated Windows 11 VM lab for Linux x86_64 (KVM) and macOS Apple Silicon (HVF)"
 readme = "README.md"
 license = { text = "MIT" }

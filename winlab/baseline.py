@@ -127,9 +127,9 @@ def authorize_and_harden_guest(session, pubkeys, update_defender, enable_rdp, au
         'if (Test-Path $akPath) { $existing = @(Get-Content $akPath | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne "" }) }',
         f'$toAdd = @({quoted_keys})',
         '$merged = @(@($existing) + @($toAdd) | Where-Object { $_ -ne "" } | Select-Object -Unique)',
-        'if (Test-Path $akPath) { icacls $akPath /grant "Administrators:F" | Out-Null; attrib -R $akPath }',
+        'if (Test-Path $akPath) { icacls $akPath /grant "*S-1-5-32-544:F" | Out-Null; attrib -R $akPath }',
         'Set-Content -Path $akPath -Value $merged -Encoding ASCII',
-        'icacls $akPath /inheritance:r /grant "Administrators:F" /grant "SYSTEM:F" | Out-Null',
+        'icacls $akPath /inheritance:r /grant "*S-1-5-32-544:F" /grant "*S-1-5-18:F" | Out-Null',
         'Get-NetFirewallRule -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like "*OpenSSH*" -or $_.Name -like "*WinLab-SSH*" -or $_.Name -like "*WinVmLab-SSH*" } | Remove-NetFirewallRule -ErrorAction SilentlyContinue',
         'New-NetFirewallRule -Name "WinLab-SSH-In" -DisplayName "WinLab OpenSSH Server (TCP-In)" -Enabled True -Direction Inbound -Protocol TCP -Action Allow -LocalPort 22 -Profile Any -RemoteAddress Any | Out-Null',
         'Set-ItemProperty -Path "HKLM:\\SYSTEM\\CurrentControlSet\\Control" -Name "PortableOperatingSystem" -Value 0 -Type DWord -ErrorAction SilentlyContinue',
@@ -143,8 +143,9 @@ def authorize_and_harden_guest(session, pubkeys, update_defender, enable_rdp, au
     if enable_rdp:
         lines += [
             'Set-ItemProperty -Path "HKLM:\\System\\CurrentControlSet\\Control\\Terminal Server" -Name "fDenyTSConnections" -Value 0',
-            'Enable-NetFirewallRule -DisplayGroup "Remote Desktop" -ErrorAction SilentlyContinue',
-            'Get-NetFirewallRule -DisplayGroup "Remote Desktop" -ErrorAction SilentlyContinue | Set-NetFirewallRule -Profile Any -RemoteAddress Any -ErrorAction SilentlyContinue',
+            'Get-NetFirewallRule -Group "@FirewallAPI.dll,-28752" -ErrorAction SilentlyContinue | Set-NetFirewallRule -Enabled True -Profile Any -RemoteAddress Any -ErrorAction SilentlyContinue',
+            'Get-NetFirewallRule -Name "WinLab-RDP-In" -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue',
+            'New-NetFirewallRule -Name "WinLab-RDP-In" -DisplayName "WinLab Remote Desktop (TCP-In)" -Enabled True -Direction Inbound -Protocol TCP -Action Allow -LocalPort 3389 -Profile Any -RemoteAddress Any | Out-Null',
         ]
     if autologon_pw:
         pw_esc = autologon_pw.replace("'", "''")
@@ -257,7 +258,8 @@ def cmd_install_iso(args, lab_root):
     guest_hostname = args.hostname or default_hostname(arch)
     build_seed_iso(
         seed_iso, arch=arch, username=args.user, password=pw, pubkeys=pubkeys,
-        hostname=guest_hostname, edition=args.edition, enable_xiaohe=args.enable_xiaohe,
+        hostname=guest_hostname, edition=args.edition, image_index=args.image_index,
+        ui_lang=args.ui_lang, enable_xiaohe=args.enable_xiaohe,
     )
     disk_bus = args.disk_bus or default_disk_bus(arch)
     nic_model = args.nic_model or default_nic_model(arch)

@@ -238,6 +238,8 @@ def build_parser():
     iso.add_argument('--user', default='tmp', help='Local Windows administrator username (default: tmp)')
     iso.add_argument('--hostname', help='Guest computer name (default: WIN11-ARM64 on arm64, WIN11-X64 on x86_64)')
     iso.add_argument('--edition', default='Windows 11 Pro', help='Windows image name inside the ISO (default: Windows 11 Pro)')
+    iso.add_argument('--image-index', type=int, help='Override /IMAGE/INDEX instead of matching --edition by name')
+    iso.add_argument('--ui-lang', default='en-US', help='ISO Setup & UI language tag (e.g. en-US, zh-TW, zh-CN)')
     iso.add_argument('--password-env', default='WINLAB_PASSWORD', help='Env var holding local VM password')
     iso.add_argument('--disk-gib', type=int, default=96)
     iso.add_argument('--disk-bus', choices=('sata', 'usb', 'nvme', 'virtio'))

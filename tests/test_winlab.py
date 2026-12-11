@@ -189,12 +189,18 @@ class TestUnattendAndDebloat(unittest.TestCase):
         ):
             xml_text = build_autounattend_xml(
                 arch=arch, username='tmp', password='P@ss<&>1',
-                edition='Windows 11 Pro',
+                edition='Windows 11 Pro', ui_lang='zh-TW', image_index=6 if arch == 'arm64' else None,
             )
             root = ET.fromstring(xml_text)
             self.assertTrue(root.tag.endswith('unattend'))
             self.assertIn(f'<ComputerName>{expected_host}</ComputerName>', xml_text)
             self.assertIn('<Name>tmp</Name>', xml_text)
+            self.assertIn('<UILanguage>zh-TW</UILanguage>', xml_text)
+            if arch == 'arm64':
+                self.assertIn('<Key>/IMAGE/INDEX</Key>', xml_text)
+                self.assertIn('<Value>6</Value>', xml_text)
+            else:
+                self.assertIn('<Key>/IMAGE/NAME</Key>', xml_text)
             self.assertIn(f'processorArchitecture="{expected_warch}"', xml_text)
             self.assertIn(f'D:\\NetKVM\\w11\\{expected_varch}', xml_text)
             self.assertIn(f'E:\\NetKVM\\w11\\{expected_varch}', xml_text)
@@ -208,6 +214,8 @@ class TestUnattendAndDebloat(unittest.TestCase):
         self.assertIn('w11\\\\ARM64', ps)
         self.assertIn('PasswordAuthentication no', ps)
         self.assertIn('WinLab-SSH-In', ps)
+        self.assertIn('WinLab-RDP-In', ps)
+        self.assertIn('*S-1-5-32-544:F', ps)
         self.assertIn('fDenyTSConnections', ps)
         self.assertIn('Xiaohe*2*', ps)
 

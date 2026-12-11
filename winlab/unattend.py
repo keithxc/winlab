@@ -35,6 +35,7 @@ def build_autounattend_xml(
     password='labpassword',
     hostname=None,
     edition='Windows 11 Pro',
+    image_index=None,
     ui_lang='en-US',
     virtio_drives=('D', 'E', 'F'),
 ):
@@ -44,8 +45,11 @@ def build_autounattend_xml(
     u = xml_escape(username)
     p = xml_escape(password)
     h = xml_escape(hostname or default_hostname(arch))
-    ed = xml_escape(edition)
     lang = xml_escape(ui_lang)
+    if image_index is not None:
+        img_key, img_val = '/IMAGE/INDEX', str(int(image_index))
+    else:
+        img_key, img_val = '/IMAGE/NAME', xml_escape(edition)
     driver_entries = []
     key_idx = 1
     for drv in virtio_drives:
@@ -108,8 +112,8 @@ def build_autounattend_xml(
         <OSImage>
           <InstallFrom>
             <MetaData wcm:action="add" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
-              <Key>/IMAGE/NAME</Key>
-              <Value>{ed}</Value>
+              <Key>{img_key}</Key>
+              <Value>{img_val}</Value>
             </MetaData>
           </InstallFrom>
           <InstallTo><DiskID>0</DiskID><PartitionID>3</PartitionID></InstallTo>
@@ -218,11 +222,13 @@ try {{
     powercfg /change standby-timeout-ac 0
     powercfg /change disk-timeout-ac 0
 
-    # 3. Enable Remote Desktop (Profile Any)
+    # 3. Enable Remote Desktop (language-independent firewall rule, Profile Any)
     Set-ItemProperty -Path "HKLM:\\System\\CurrentControlSet\\Control\\Terminal Server" -Name "fDenyTSConnections" -Value 0
-    Enable-NetFirewallRule -DisplayGroup "Remote Desktop" -ErrorAction SilentlyContinue
-    Get-NetFirewallRule -DisplayGroup "Remote Desktop" -ErrorAction SilentlyContinue |
-        Set-NetFirewallRule -Profile Any -RemoteAddress Any -ErrorAction SilentlyContinue
+    Get-NetFirewallRule -Group "@FirewallAPI.dll,-28752" -ErrorAction SilentlyContinue |
+        Set-NetFirewallRule -Enabled True -Profile Any -RemoteAddress Any -ErrorAction SilentlyContinue
+    Get-NetFirewallRule -Name "WinLab-RDP-In" -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue
+    New-NetFirewallRule -Name "WinLab-RDP-In" -DisplayName "WinLab Remote Desktop (TCP-In)" `
+        -Enabled True -Direction Inbound -Protocol TCP -Action Allow -LocalPort 3389 -Profile Any -RemoteAddress Any | Out-Null
 
     # 4. Install & harden OpenSSH Server (key-only)
     for ($attempt = 1; $attempt -le 3; $attempt++) {{
@@ -243,9 +249,9 @@ try {{
     }}
     $akPath = "C:\\ProgramData\\ssh\\administrators_authorized_keys"
     $keys = @({quoted})
-    if (Test-Path $akPath) {{ icacls $akPath /grant "Administrators:F" | Out-Null; attrib -R $akPath }}
+    if (Test-Path $akPath) {{ icacls $akPath /grant "*S-1-5-32-544:F" | Out-Null; attrib -R $akPath }}
     Set-Content -Path $akPath -Value $keys -Encoding ASCII
-    icacls $akPath /inheritance:r /grant "Administrators:F" /grant "SYSTEM:F" | Out-Null
+    icacls $akPath /inheritance:r /grant "*S-1-5-32-544:F" /grant "*S-1-5-18:F" | Out-Null
     Get-NetFirewallRule -ErrorAction SilentlyContinue |
         Where-Object {{ $_.DisplayName -like "*OpenSSH*" -or $_.Name -like "*WinLab-SSH*" }} |
         Remove-NetFirewallRule -ErrorAction SilentlyContinue
@@ -262,7 +268,7 @@ try {{
 
 def build_seed_iso(
     out_iso, *, arch, username='tmp', password='', pubkeys=(),
-    hostname=None, edition='Windows 11 Pro', enable_xiaohe=False,
+    hostname=None, edition='Windows 11 Pro', image_index=None, ui_lang='en-US', enable_xiaohe=False,
 ):
     xorriso = shutil.which('xorriso') or shutil.which('mkisofs')
     if not xorriso:
@@ -273,7 +279,8 @@ def build_seed_iso(
         stage = Path(td)
         (stage / 'Autounattend.xml').write_text(
             build_autounattend_xml(
-                arch=arch, username=username, password=password, hostname=hostname, edition=edition,
+                arch=arch, username=username, password=password, hostname=hostname,
+                edition=edition, image_index=image_index, ui_lang=ui_lang,
             ),
             encoding='utf-8',
         )

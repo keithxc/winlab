@@ -30,7 +30,7 @@
           ];
           winlab = pkgs.python3Packages.buildPythonApplication {
             pname = "winlab";
-            version = "0.1.1";
+            version = "0.1.2";
             pyproject = true;
             src = ./.;
             build-system = [ pkgs.python3Packages.setuptools ];

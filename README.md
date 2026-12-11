@@ -81,7 +81,8 @@ winlab install-iso \
 Defaults:
 - `--user tmp` (local Windows administrator username)
 - `--hostname WIN11-ARM64` on Apple Silicon / ARM64, or `WIN11-X64` on Linux x86_64 (override with `--hostname`)
-- `--edition "Windows 11 Pro"` (change if your ISO uses another edition name)
+- `--edition "Windows 11 Pro"` (or `--image-index N` to pick a specific WIM index)
+- `--ui-lang en-US` (set `--ui-lang zh-TW`, `zh-CN`, `ja-JP`, etc. for localized ISOs)
 
 Optional flags:
 - `--enable-xiaohe` (configures `en-US` + `zh-Hans-CN` Microsoft Pinyin Xiaohe double pinyin IME)
