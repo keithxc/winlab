@@ -148,7 +148,7 @@ def _attach_x86_storage(cmd, disk_path, bus, cdroms):
     if bus not in ('sata', 'usb', 'nvme'):
         raise LabError(f'Unsupported x86_64 disk bus: {bus}')
     boot_sys = '' if cdroms else ',bootindex=1'
-    cmd += ['-drive', f'file={disk_path},format=qcow2,if=none,id=sysdisk,discard=unmap']
+    cmd += ['-drive', f'file={disk_path},format=qcow2,if=none,id=sysdisk,cache=writeback,discard=unmap']
     if bus == 'usb':
         cmd += ['-device', f'usb-storage,drive=sysdisk{boot_sys}']
     elif bus == 'nvme':
@@ -167,7 +167,7 @@ def _attach_arm64_storage(cmd, disk_path, bus, cdroms):
     if bus not in ('nvme', 'virtio', 'usb'):
         raise LabError(f'Unsupported arm64 disk bus: {bus}')
     boot_sys = ',bootindex=2' if cdroms else ',bootindex=1'
-    cmd += ['-drive', f'file={disk_path},format=qcow2,if=none,id=sysdisk,discard=unmap']
+    cmd += ['-drive', f'file={disk_path},format=qcow2,if=none,id=sysdisk,cache=writeback,discard=unmap']
     if bus == 'nvme':
         cmd += ['-device', f'nvme,drive=sysdisk,serial=winlab01{boot_sys}']
     elif bus == 'virtio':

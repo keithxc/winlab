@@ -364,6 +364,27 @@ def cmd_maintain(args, lab_root):
                 debloat_report = parse_debloat_report(res.stdout)
                 if not debloat_report:
                     raise LabError(f'Debloat script did not emit summary JSON:\n{res.stdout}\n{res.stderr}')
+            if getattr(args, 'enable_xiaohe', False):
+                ime_ps = (
+                    '$langs = New-WinUserLanguageList en-US\n'
+                    '$langs.Add("zh-Hans-CN")\n'
+                    'Set-WinUserLanguageList $langs -Force\n'
+                    '$hives = @("HKCU:")\n'
+                    'try {\n'
+                    f'  $sid = (New-Object System.Security.Principal.NTAccount("{manifest["guest_user"]}")).Translate([System.Security.Principal.SecurityIdentifier]).Value\n'
+                    '  if (Test-Path "Registry::HKEY_USERS\\$sid") { $hives += "Registry::HKEY_USERS\\$sid" }\n'
+                    '} catch {}\n'
+                    'foreach ($h in ($hives | Select-Object -Unique)) {\n'
+                    '  $chs = "$h\\Software\\Microsoft\\InputMethod\\Settings\\CHS"\n'
+                    '  New-Item -Path $chs -Force | Out-Null\n'
+                    '  Set-ItemProperty -Path $chs -Name "Enable Double Pinyin" -Value 1 -Type DWord\n'
+                    '  Set-ItemProperty -Path $chs -Name "DoublePinyinScheme" -Value 10 -Type DWord\n'
+                    '  Set-ItemProperty -Path $chs -Name "UserDefinedDoublePinyinScheme0" -Value "Xiaohe*2*^*iuvdjhcwfg xmlnpbksqszxkrltvyovt"\n'
+                    '}\n'
+                )
+                res_ime = session.powershell(ime_ps, timeout=120)
+                if res_ime.returncode != 0:
+                    raise LabError(f'Xiaohe IME setup failed (rc={res_ime.returncode}):\n{res_ime.stdout}\n{res_ime.stderr}')
             guest_info = authorize_and_harden_guest(
                 session, [], not args.skip_defender, True, '',
             )
@@ -379,6 +400,11 @@ def cmd_maintain(args, lab_root):
         if debloat_report:
             new_manifest['debloated'] = True
             new_manifest['debloat_report'] = debloat_report
+            atomic_json(bp['manifest'], new_manifest)
+        elif manifest.get('debloated'):
+            new_manifest['debloated'] = True
+            if manifest.get('debloat_report'):
+                new_manifest['debloat_report'] = manifest['debloat_report']
             atomic_json(bp['manifest'], new_manifest)
         if args.reset_dev:
             dev_dir = lab_root / 'work/dev'

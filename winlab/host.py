@@ -297,14 +297,20 @@ def reserve_locks(paths):
         if str(rp) not in seen:
             seen.add(str(rp))
             unique.append(rp)
+    wait_s = max(0, int(os.environ.get('WINLAB_LOCK_WAIT', '0') or '0'))
+    deadline = time.monotonic() + wait_s
     with contextlib.ExitStack() as stack:
         for p in unique:
             p.parent.mkdir(parents=True, exist_ok=True)
             handle = stack.enter_context(p.open('a+'))
-            try:
-                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError as exc:
-                raise LabError(f'Another owner holds lock {p}') from exc
+            while True:
+                try:
+                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError as exc:
+                    if time.monotonic() >= deadline:
+                        raise LabError(f'Another owner holds lock {p}') from exc
+                    time.sleep(2)
         yield
 
 
@@ -468,7 +474,10 @@ def ssh_base_args(port, key_path, known_hosts_path, connect_timeout=8):
 
 def ssh_run(port, key_path, known_hosts_path, command, user='tmp', timeout=300, check=False):
     argv = ['ssh', *ssh_base_args(port, key_path, known_hosts_path), f'{user}@127.0.0.1', command]
-    return subprocess.run(argv, text=True, capture_output=True, timeout=timeout, check=check)
+    return subprocess.run(
+        argv, text=True, encoding='utf-8', errors='replace',
+        capture_output=True, timeout=timeout, check=check,
+    )
 
 
 def scp_to_guest(port, key_path, known_hosts_path, local_path, remote_path, user='tmp', timeout=300):
@@ -483,7 +492,10 @@ def scp_to_guest(port, key_path, known_hosts_path, local_path, remote_path, user
     if key_path:
         base += ['-o', 'IdentitiesOnly=yes', '-i', str(key_path)]
     argv = ['scp', *base, str(local_path), f'{user}@127.0.0.1:{remote_path}']
-    return subprocess.run(argv, text=True, capture_output=True, timeout=timeout, check=True)
+    return subprocess.run(
+        argv, text=True, encoding='utf-8', errors='replace',
+        capture_output=True, timeout=timeout, check=True,
+    )
 
 
 def scp_from_guest(port, key_path, known_hosts_path, remote_path, local_path, user='tmp', timeout=300):
@@ -498,7 +510,10 @@ def scp_from_guest(port, key_path, known_hosts_path, remote_path, local_path, us
     if key_path:
         base += ['-o', 'IdentitiesOnly=yes', '-i', str(key_path)]
     argv = ['scp', *base, f'{user}@127.0.0.1:{remote_path}', str(local_path)]
-    return subprocess.run(argv, text=True, capture_output=True, timeout=timeout, check=True)
+    return subprocess.run(
+        argv, text=True, encoding='utf-8', errors='replace',
+        capture_output=True, timeout=timeout, check=True,
+    )
 
 
 def wait_for_ssh(port, key_path, known_hosts_path, vm_proc, user='tmp', timeout=240):

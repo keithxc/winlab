@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import tempfile
 import time
 
 from winlab.host import (
@@ -339,12 +340,43 @@ class WinVMSession:
             raise
 
     def powershell(self, script_text, timeout=300, check=False):
-        encoded = ps_encode('$ProgressPreference = "SilentlyContinue"\n' + script_text)
-        cmd = f'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {encoded}'
-        return ssh_run(
-            self.ssh_port, self.key_path, self.known_hosts, cmd,
-            user=self.guest_user, timeout=timeout, check=check,
+        prelude = (
+            '$ProgressPreference = "SilentlyContinue"\n'
+            '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\n'
+            '$OutputEncoding = [System.Text.Encoding]::UTF8\n'
         )
+        full_script = prelude + script_text
+        encoded = ps_encode(full_script)
+        if len(encoded) <= 5000:
+            cmd = f'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {encoded}'
+            return ssh_run(
+                self.ssh_port, self.key_path, self.known_hosts, cmd,
+                user=self.guest_user, timeout=timeout, check=check,
+            )
+        remote_name = f'_winlab_{os.getpid()}_{int(time.time() * 1000)}.ps1'
+        remote_ps = f'C:/Windows/Temp/{remote_name}'
+        with tempfile.TemporaryDirectory(prefix='winlab-ps-') as td:
+            local_ps = Path(td) / remote_name
+            local_ps.write_text(full_script, encoding='utf-8-sig')
+            scp_to_guest(
+                self.ssh_port, self.key_path, self.known_hosts,
+                local_ps, remote_ps, user=self.guest_user, timeout=60,
+            )
+        try:
+            cmd = f'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{remote_ps}"'
+            return ssh_run(
+                self.ssh_port, self.key_path, self.known_hosts, cmd,
+                user=self.guest_user, timeout=timeout, check=check,
+            )
+        finally:
+            try:
+                ssh_run(
+                    self.ssh_port, self.key_path, self.known_hosts,
+                    f'del /f /q "C:\\Windows\\Temp\\{remote_name}" 2>nul',
+                    user=self.guest_user, timeout=20,
+                )
+            except Exception:
+                pass
 
     def run_session1_script(self, local_script, remote_dir='C:/LabRun', extra_args='', timeout=300):
         local_script = Path(local_script)

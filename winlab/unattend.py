@@ -28,6 +28,18 @@ def default_hostname(arch):
     return 'WIN11-ARM64' if arch == 'arm64' else 'WIN11-X64'
 
 
+GENERIC_INSTALL_KEYS = {
+    'windows 11 pro': 'VK7JG-NPHTM-C97JM-9MPGT-3V66T',
+    'windows 11 home': 'YTMG3-N6DKC-DKB77-7M9GH-8HVX7',
+    'windows 11 enterprise': 'NPPR9-FWDCX-D2C8J-H872K-2YT43',
+    'windows 11 education': 'YNMGQ-8RYV3-4PGQ3-C8XTP-7CFBY',
+}
+
+
+def default_install_key(edition):
+    return GENERIC_INSTALL_KEYS.get((edition or '').strip().lower(), GENERIC_INSTALL_KEYS['windows 11 pro'])
+
+
 def build_autounattend_xml(
     *,
     arch,
@@ -37,6 +49,7 @@ def build_autounattend_xml(
     edition='Windows 11 Pro',
     image_index=None,
     ui_lang='en-US',
+    product_key=None,
     virtio_drives=('D', 'E', 'F'),
 ):
     """Generate a clean UEFI GPT Autounattend.xml for Windows 11 x64 or ARM64."""
@@ -46,6 +59,7 @@ def build_autounattend_xml(
     p = xml_escape(password)
     h = xml_escape(hostname or default_hostname(arch))
     lang = xml_escape(ui_lang)
+    key_val = xml_escape(product_key if product_key is not None else default_install_key(edition))
     if image_index is not None:
         img_key, img_val = '/IMAGE/INDEX', str(int(image_index))
     else:
@@ -64,7 +78,7 @@ def build_autounattend_xml(
     driver_paths_xml = '\n'.join(driver_entries)
 
     return f'''<?xml version="1.0" encoding="utf-8"?>
-<unattend xmlns="urn:schemas-microsoft-com:unattend">
+<unattend xmlns="urn:schemas-microsoft-com:unattend" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
   <settings pass="windowsPE">
     <component name="Microsoft-Windows-International-Core-WinPE" processorArchitecture="{warch}" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
       <SetupUILanguage><UILanguage>{lang}</UILanguage></SetupUILanguage>
@@ -121,7 +135,12 @@ def build_autounattend_xml(
       </ImageInstall>
       <UserData>
         <AcceptEula>true</AcceptEula>
-        <ProductKey><Key></Key></ProductKey>
+        <FullName>{u}</FullName>
+        <Organization>winlab</Organization>
+        <ProductKey>
+          <Key>{key_val}</Key>
+          <WillShowUI>Never</WillShowUI>
+        </ProductKey>
       </UserData>
     </component>
   </settings>
@@ -211,12 +230,7 @@ try {{
         }}
     }}
 
-    # 2. Disable Windows Update & sleep/hibernate
-    $wu = "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate\\AU"
-    New-Item -Path $wu -Force | Out-Null
-    Set-ItemProperty -Path $wu -Name "NoAutoUpdate" -Value 1 -Type DWord
-    Stop-Service wuauserv -Force -ErrorAction SilentlyContinue
-    Set-Service wuauserv -StartupType Disabled -ErrorAction SilentlyContinue
+    # 2. Power/sleep tuning (keep wuauserv running until OpenSSH.Server capability finishes installing)
     powercfg /hibernate off
     powercfg /change monitor-timeout-ac 0
     powercfg /change standby-timeout-ac 0
@@ -230,12 +244,21 @@ try {{
     New-NetFirewallRule -Name "WinLab-RDP-In" -DisplayName "WinLab Remote Desktop (TCP-In)" `
         -Enabled True -Direction Inbound -Protocol TCP -Action Allow -LocalPort 3389 -Profile Any -RemoteAddress Any | Out-Null
 
-    # 4. Install & harden OpenSSH Server (key-only)
-    for ($attempt = 1; $attempt -le 3; $attempt++) {{
+    # 4. Wait for DHCP/default route, then install & harden OpenSSH Server (key-only)
+    $netDeadline = (Get-Date).AddSeconds(60)
+    while ((Get-Date) -lt $netDeadline) {{
+        if (Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue) {{ break }}
+        Start-Sleep -Seconds 2
+    }}
+    Set-Service wuauserv -StartupType Manual -ErrorAction SilentlyContinue
+    Start-Service wuauserv -ErrorAction SilentlyContinue
+    for ($attempt = 1; $attempt -le 5; $attempt++) {{
         $cap = Get-WindowsCapability -Online | Where-Object Name -like 'OpenSSH.Server*' | Select-Object -First 1
         if ($cap -and $cap.State -eq 'Installed') {{ break }}
         if ($cap) {{
-            try {{ Add-WindowsCapability -Online -Name $cap.Name | Out-Null }} catch {{ Start-Sleep -Seconds 10 }}
+            try {{ Add-WindowsCapability -Online -Name $cap.Name | Out-Null }} catch {{ Start-Sleep -Seconds 15 }}
+        }} else {{
+            Start-Sleep -Seconds 10
         }}
     }}
     Set-Service -Name sshd -StartupType Automatic
@@ -258,6 +281,13 @@ try {{
     New-NetFirewallRule -Name "WinLab-SSH-In" -DisplayName "WinLab OpenSSH Server (TCP-In)" `
         -Enabled True -Direction Inbound -Protocol TCP -Action Allow -LocalPort 22 -Profile Any -RemoteAddress Any | Out-Null
     Restart-Service sshd
+
+    # 5. Disable Windows Update automatic background churn after OpenSSH is installed
+    $wu = "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate\\AU"
+    New-Item -Path $wu -Force | Out-Null
+    Set-ItemProperty -Path $wu -Name "NoAutoUpdate" -Value 1 -Type DWord
+    Stop-Service wuauserv -Force -ErrorAction SilentlyContinue
+    Set-Service wuauserv -StartupType Disabled -ErrorAction SilentlyContinue
     {ime_block}
     Set-Content -Path "C:\\winlab-provisioned.txt" -Value (Get-Date -Format o)
 }} finally {{

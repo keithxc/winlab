@@ -21,7 +21,7 @@ from winlab.host import (
     validate_root,
 )
 from winlab.qemu_builder import build_qemu_command, default_disk_bus, default_nic_model, default_use_tpm
-from winlab.session import baseline_paths, load_baseline_manifest
+from winlab.session import WinVMSession, baseline_paths, load_baseline_manifest
 from winlab.unattend import build_autounattend_xml, build_provision_ps1, default_hostname
 
 
@@ -196,6 +196,8 @@ class TestUnattendAndDebloat(unittest.TestCase):
             self.assertIn(f'<ComputerName>{expected_host}</ComputerName>', xml_text)
             self.assertIn('<Name>tmp</Name>', xml_text)
             self.assertIn('<UILanguage>zh-TW</UILanguage>', xml_text)
+            self.assertIn('<WillShowUI>Never</WillShowUI>', xml_text)
+            self.assertIn('VK7JG-NPHTM-C97JM-9MPGT-3V66T', xml_text)
             if arch == 'arm64':
                 self.assertIn('<Key>/IMAGE/INDEX</Key>', xml_text)
                 self.assertIn('<Value>6</Value>', xml_text)
@@ -295,6 +297,24 @@ class TestGuiAndBaseline(unittest.TestCase):
             os.chmod(bp['disk'], 0o600)
             with self.assertRaises(LabError):
                 load_baseline_manifest(root)
+
+    def test_large_powershell_uses_scp_file_fallback(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            s = WinVMSession(
+                lab_root=root, run_tag='ps-test', disk_path=root / 'd.qcow2',
+                vars_path=root / 'v.fd', tpm_dir=root / 'tpm', mode='dev',
+                key_path=root / 'k', arch='arm64', guest_user='tmp',
+            )
+            s.ssh_port = 22222
+            long_script = 'Write-Output "ok"\n' * 300
+            with mock.patch('winlab.session.scp_to_guest') as m_scp, \
+                 mock.patch('winlab.session.ssh_run') as m_ssh:
+                m_ssh.return_value = mock.Mock(returncode=0, stdout='ok', stderr='')
+                res = s.powershell(long_script)
+                self.assertEqual(res.returncode, 0)
+                m_scp.assert_called_once()
+                self.assertIn('-File "C:/Windows/Temp/_winlab_', m_ssh.call_args_list[0].args[3])
 
 
 if __name__ == '__main__':

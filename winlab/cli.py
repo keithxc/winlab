@@ -268,6 +268,7 @@ def build_parser():
 
     maint = sub.add_parser('maintain', help='Refresh Defender definitions and/or debloat the sealed baseline')
     maint.add_argument('--debloat', action='store_true')
+    maint.add_argument('--enable-xiaohe', action='store_true', help='Configure US English + Xiaohe double pinyin IME')
     maint.add_argument('--skip-defender', action='store_true')
     maint.add_argument('--reset-dev', action='store_true')
 
