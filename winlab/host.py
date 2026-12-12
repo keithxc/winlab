@@ -262,7 +262,7 @@ def check_memory_budget(vm_memory_mib, meminfo_path='/proc/meminfo'):
     return avail
 
 
-def pick_free_port(preferred=None):
+def pick_free_port(preferred=None, strict=True):
     candidates = [preferred] if preferred else []
     candidates.append(0)
     for port in candidates:
@@ -272,7 +272,7 @@ def pick_free_port(preferred=None):
                 s.bind(('127.0.0.1', port))
                 return s.getsockname()[1]
             except OSError:
-                if preferred and port == preferred:
+                if strict and preferred and port == preferred:
                     raise LabError(f'Local TCP port 127.0.0.1:{preferred} is already in use')
     raise LabError('Unable to reserve a free localhost TCP port')
 
@@ -516,24 +516,43 @@ def scp_from_guest(port, key_path, known_hosts_path, remote_path, local_path, us
     )
 
 
-def wait_for_ssh(port, key_path, known_hosts_path, vm_proc, user='tmp', timeout=240):
+def wait_for_ssh(
+    port,
+    key_path,
+    known_hosts_path,
+    vm_proc,
+    user='tmp',
+    timeout=240,
+    cancel_event=None,
+    progress_cb=None,
+):
     start = time.monotonic()
     deadline = start + timeout
     last_err = 'no response yet'
     next_log = start + 30
     while time.monotonic() < deadline:
+        if cancel_event is not None and cancel_event.is_set():
+            raise LabError('Launch cancelled by user')
         if vm_proc.poll() is not None:
             raise LabError(f'QEMU exited before SSH became ready (rc={vm_proc.returncode})')
         try:
-            res = ssh_run(port, key_path, known_hosts_path, 'echo WINLAB_READY', user=user, timeout=15)
+            res = ssh_run(port, key_path, known_hosts_path, 'echo WINLAB_READY', user=user, timeout=10)
             if res.returncode == 0 and 'WINLAB_READY' in res.stdout:
                 return True
             last_err = f'rc={res.returncode} stderr={res.stderr.strip()!r} stdout={res.stdout.strip()!r}'
         except subprocess.TimeoutExpired:
-            last_err = 'ssh probe timed out (15s)'
+            last_err = 'ssh probe timed out (10s)'
         now = time.monotonic()
+        elapsed = int(now - start)
+        if progress_cb is not None:
+            progress_cb(elapsed, timeout, last_err)
         if now >= next_log:
-            print(f'[winlab] waiting for SSH ({int(now - start)}s/{timeout}s): {last_err}', file=sys.stderr, flush=True)
+            print(f'[winlab] waiting for SSH ({elapsed}s/{timeout}s): {last_err}', file=sys.stderr, flush=True)
             next_log = now + 30
-        time.sleep(3)
+        for _ in range(4):
+            if cancel_event is not None and cancel_event.is_set():
+                raise LabError('Launch cancelled by user')
+            if vm_proc.poll() is not None:
+                break
+            time.sleep(0.5)
     raise LabError(f'Timed out after {timeout}s waiting for guest SSH on 127.0.0.1:{port} ({last_err})')

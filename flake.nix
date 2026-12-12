@@ -27,13 +27,15 @@
             pkgs.virt-viewer
             pkgs.glib
             pkgs.util-linux
+            pkgs.xdg-utils
           ];
           winlab = pkgs.python3Packages.buildPythonApplication {
             pname = "winlab";
-            version = "0.1.3";
+            version = "0.1.4";
             pyproject = true;
             src = ./.;
             build-system = [ pkgs.python3Packages.setuptools ];
+            dependencies = [ pkgs.python3Packages.tkinter ];
             makeWrapperArgs = [
               "--prefix" "PATH" ":" (pkgs.lib.makeBinPath runtimeDeps)
             ];
@@ -72,6 +74,7 @@
         default = pkgs.mkShell {
           packages = [
             pkgs.python3
+            pkgs.python3Packages.tkinter
             pkgs.qemu_kvm
             pkgs.swtpm
             pkgs.freerdp

@@ -10,6 +10,7 @@ import time
 from winlab import __version__
 from winlab.baseline import cmd_fetch_virtio, cmd_import_base, cmd_install_iso, cmd_maintain, cmd_seal
 from winlab.gui import launch_gui_session
+from winlab.ui import launch_ui_shell
 from winlab.host import (
     LabError,
     active_machines,
@@ -283,6 +284,21 @@ def build_parser():
     gui_p.add_argument('--scale', type=int, default=140)
     gui_p.add_argument('--usb-host')
 
+    ui_p = sub.add_parser('ui', help='Instant native launcher UI shell with boot progress, logs, and controls')
+    ui_p.add_argument('--mode', choices=('dev', 'release'), default='dev')
+    ui_p.add_argument('--net', choices=('restricted', 'nat'), default='nat')
+    ui_p.add_argument('--viewer', choices=('auto', 'rdp', 'spice'), default='auto')
+    ui_p.add_argument('--rdp-port', type=int, default=13389)
+    ui_p.add_argument('--shared-dir', help='Host folder exposed inside Windows as \\\\tsclient\\LabShare')
+    ui_p.add_argument('--width', type=int, default=1440)
+    ui_p.add_argument('--height', type=int, default=900)
+    ui_p.add_argument('--scale', type=int, default=140)
+    ui_p.add_argument('--usb-host')
+    ui_p.add_argument('--auto-start', action=argparse.BooleanOptionalAction, default=False,
+                      help='Immediately start booting Windows 11 when the UI opens')
+    ui_p.add_argument('--lang', choices=('auto', 'en', 'zh'), default='auto',
+                      help='UI language (default: auto-detect from locale or WINLAB_UI_LANG)')
+
     run_p = sub.add_parser('run', help='Run PowerShell command in ephemeral release or persistent dev VM')
     run_p.add_argument('--mode', choices=('release', 'dev'), default='release')
     run_p.add_argument('--net', choices=('restricted', 'nat'), default='restricted')
@@ -327,6 +343,7 @@ def main(argv=None):
         'seal': cmd_seal,
         'maintain': cmd_maintain,
         'gui': launch_gui_session,
+        'ui': launch_ui_shell,
         'run': cmd_run,
         'exec-session1': cmd_exec_session1,
         'dev': cmd_dev,

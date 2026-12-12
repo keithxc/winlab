@@ -157,6 +157,9 @@ class WinVMSession:
         boot_key_pulses=False,
         host_lock=None,
         cleanup_work_dir=None,
+        cancel_event=None,
+        progress_cb=None,
+        strict_rdp_port=True,
     ):
         self.lab_root = Path(lab_root)
         self.run_tag = run_tag
@@ -186,6 +189,9 @@ class WinVMSession:
         self.boot_key_pulses = boot_key_pulses
         self.host_lock = host_lock_path(host_lock)
         self.cleanup_work_dir = Path(cleanup_work_dir) if cleanup_work_dir else None
+        self.cancel_event = cancel_event
+        self.progress_cb = progress_cb
+        self.strict_rdp_port = bool(strict_rdp_port)
 
         self.evidence_dir = self.lab_root / 'evidence' / run_tag
         self.evidence_dir.mkdir(parents=True, exist_ok=True)
@@ -255,7 +261,10 @@ class WinVMSession:
             uefi_code, _ = find_firmware(self.arch)
 
             self.ssh_port = pick_free_port(self.preferred_ssh_port)
-            self.rdp_port = pick_free_port(self.preferred_rdp_port) if self.preferred_rdp_port else None
+            self.rdp_port = (
+                pick_free_port(self.preferred_rdp_port, strict=self.strict_rdp_port)
+                if self.preferred_rdp_port else None
+            )
             self.vnc_port = pick_free_port(self.preferred_vnc_port) if self.display == 'vnc' else None
             self.state['ports'] = {
                 'ssh': self.ssh_port,
@@ -315,6 +324,10 @@ class WinVMSession:
                 cdroms=self.cdroms,
                 qemu_bin=qemu_bin,
             )
+            if self.cancel_event is not None and self.cancel_event.is_set():
+                raise LabError('Launch cancelled by user')
+            if self.progress_cb is not None:
+                self.progress_cb('boot', 'Starting QEMU virtual machine and booting Windows 11...', f'arch={self.arch} cpus={self.cpus} ram={self.memory_mib}MiB')
             self._qemu_log_f = (self.evidence_dir / 'qemu.log').open('ab')
             self._qemu_proc = subprocess.Popen(
                 qemu_cmd,
@@ -328,9 +341,13 @@ class WinVMSession:
                 self._pulse_boot_keys()
 
             if self.wait_ssh:
+                def _on_ssh_wait(elapsed, total, last_err):
+                    if self.progress_cb is not None:
+                        self.progress_cb('boot_wait', f'Waiting for Windows 11 boot ({elapsed}s)', last_err)
                 wait_for_ssh(
                     self.ssh_port, self.key_path, self.known_hosts, self._qemu_proc,
                     user=self.guest_user, timeout=self.boot_timeout,
+                    cancel_event=self.cancel_event, progress_cb=_on_ssh_wait,
                 )
                 self.state['ssh_ready_utc'] = utc_now()
                 self._save_state()

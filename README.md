@@ -13,8 +13,9 @@ Reproducible, debloated Windows 11 VM lab CLI and one-click desktop launcher for
   - `baseline.qcow2` is sealed read-only (`0444`) and SHA-256 verified against `manifest.json`.
   - **Release mode (`--mode release`)**: boots a fresh ephemeral overlay, runs PowerShell or elevated Session 1 GUI verification scripts, collects logs/artifacts, shuts down cleanly, and deletes the overlay.
   - **Dev mode (`--mode dev`)**: reuses a persistent overlay (`work/dev/dev.qcow2`) for interactive testing; `winlab reset-dev` resets it to baseline in one second.
-- **One-click desktop GUI (`winlab gui`)**:
-  - Boots Windows headless, attaches via FreeRDP 3 (`sdl-freerdp` / `xfreerdp`) using `/from-stdin:force` (never leaks passwords in `ps`), enables dynamic window resizing, clipboard, audio, and mounts a host folder inside Windows as `\\tsclient\LabShare`.
+- **Instant desktop launcher UI (`winlab ui`) & one-click GUI (`winlab gui`)**:
+  - `winlab ui` opens a lightweight native launcher window (Tkinter / Tk 9, auto EN/ZH) in under 200ms with live boot stages, progress bar, timer, Dev / Clean Snapshot switcher, LabShare opener, dev-overlay reset, graceful cancel/shutdown, and collapsible diagnostic logs (`Copy Diagnostics`).
+  - Boots Windows headless, attaches via FreeRDP 3 (`sdl-freerdp` / `xfreerdp`) using `/from-stdin:force` (never leaks passwords in `ps`), with automatic Linux Wayland -> X11 -> `xfreerdp` -> no-sound fallback and redacted `viewer.log` diagnostics.
   - Closing the RDP window gracefully shuts down Windows and releases all host RAM and locks.
 - **Surgical Windows 11 debloat (`--debloat`)**:
   - Removes consumer bloatware Appx packages, OneDrive, Copilot/Widgets, telemetry tasks, and unnecessary background services while keeping **Windows Defender real-time protection**, **OpenSSH Server**, **Remote Desktop**, and **input methods** intact.
@@ -92,16 +93,19 @@ Optional flags:
 
 Once Windows Setup finishes (~15–25 minutes), `winlab` automatically installs OpenSSH Server (key-only), enables RDP, runs surgical debloat, refreshes Defender signatures, shuts Windows down cleanly, compacts `baseline.qcow2`, marks it read-only (`0444`), and writes `sources/baseline/manifest.json`.
 
-### 4. Launch the desktop GUI
+### 4. Launch the desktop UI or one-click GUI
 
 ```bash
-winlab gui
+winlab ui                  # Instant native launcher UI (pick mode, view logs, start)
+winlab ui --auto-start     # Open launcher UI and start booting immediately
+winlab gui                 # Headless-start direct RDP launcher (no control window)
 ```
 
-- Default mode is `--mode dev` (persistent overlay).
-- Use `winlab gui --mode release` for a disposable clean-room desktop session.
-- Use `winlab reset-dev` to wipe `work/dev/` and return to the clean baseline.
+- Default mode is `--mode dev` (persistent overlay); switch to `--mode release` (or toggle in `winlab ui`) for a disposable clean-room desktop session.
+- Optional `--lang auto|en|zh` (or `WINLAB_UI_LANG`) sets the launcher UI language.
+- Use `winlab reset-dev` (or **Reset Dev** in `winlab ui`) to wipe `work/dev/` and return to the clean baseline.
 - Drop files into `<WINLAB_ROOT>/shared` (or `--shared-dir /path`) and open **Desktop -> LabShare** inside Windows.
+- Per-run viewer output is written (with passwords redacted) to `<WINLAB_ROOT>/evidence/<run>/viewer.log`.
 
 ## Headless Automation & CI Verification
 

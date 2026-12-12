@@ -2,7 +2,10 @@
 import json
 import os
 from pathlib import Path
+import socket
+import sys
 import tempfile
+import threading
 import unittest
 from unittest import mock
 import xml.etree.ElementTree as ET
@@ -10,18 +13,29 @@ import xml.etree.ElementTree as ET
 from winlab import __version__
 from winlab.cli import build_parser
 from winlab.debloat import BLOAT_APPX_PATTERNS, DISABLE_SERVICES, build_debloat_script, parse_debloat_report
-from winlab.gui import build_rdp_command, resolve_viewer_binary, shared_dir_path
+from winlab.gui import (
+    _rdp_fallback_plan,
+    _run_viewer_attempt,
+    build_rdp_command,
+    launch_gui_session,
+    resolve_viewer_binary,
+    shared_dir_path,
+)
 from winlab.host import (
     LabError,
     _is_ignored_daemon,
     check_memory_budget,
     digest_file,
     parse_vm_stat_available,
+    pick_free_port,
     reserve_locks,
     validate_root,
+    wait_for_ssh,
 )
 from winlab.qemu_builder import build_qemu_command, default_disk_bus, default_nic_model, default_use_tpm
 from winlab.session import WinVMSession, baseline_paths, load_baseline_manifest
+from winlab.ui import read_baseline_summary
+from winlab.ui_i18n import detect_ui_lang, friendly_error_hint, localize_stage
 from winlab.unattend import build_autounattend_xml, build_provision_ps1, default_hostname
 
 
@@ -51,6 +65,14 @@ class TestVersionAndCli(unittest.TestCase):
         self.assertEqual(gui_args.mode, 'release')
         self.assertEqual(gui_args.viewer, 'rdp')
         self.assertEqual(gui_args.scale, 150)
+
+        ui_args = parser.parse_args(['ui', '--auto-start', '--lang', 'zh', '--mode', 'dev'])
+        self.assertEqual(ui_args.cmd, 'ui')
+        self.assertTrue(ui_args.auto_start)
+        self.assertEqual(ui_args.lang, 'zh')
+
+        ui_override = parser.parse_args(['ui', '--auto-start', '--no-auto-start'])
+        self.assertFalse(ui_override.auto_start)
 
 
 class TestHostGuards(unittest.TestCase):
@@ -106,6 +128,26 @@ class TestHostGuards(unittest.TestCase):
         with mock.patch.dict(os.environ, {'WINLAB_IGNORE_VM_SUBSTR': 'orbstack,colima'}):
             self.assertTrue(_is_ignored_daemon('qemu-system-aarch64 -name colima-vm'))
             self.assertFalse(_is_ignored_daemon('qemu-system-aarch64 -name winlab-dev'))
+
+    def test_pick_free_port_non_strict_fallback(self):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as holder:
+            holder.bind(('127.0.0.1', 0))
+            holder.listen(1)
+            busy = holder.getsockname()[1]
+            with self.assertRaises(LabError):
+                pick_free_port(busy, strict=True)
+            alt = pick_free_port(busy, strict=False)
+            self.assertNotEqual(alt, busy)
+            self.assertGreater(alt, 0)
+
+    def test_wait_for_ssh_honors_cancel_event(self):
+        cancel = threading.Event()
+        cancel.set()
+        fake_proc = mock.Mock()
+        fake_proc.poll.return_value = None
+        with self.assertRaises(LabError) as ctx:
+            wait_for_ssh(22222, '/k', '/kh', fake_proc, cancel_event=cancel)
+        self.assertIn('cancelled', str(ctx.exception).lower())
 
 
 class TestQemuBuilder(unittest.TestCase):
@@ -260,6 +302,85 @@ class TestGuiAndBaseline(unittest.TestCase):
         self.assertIn('/sound:sys:pulse', cmd_linux)
         self.assertIn('/t:Windows 11 Lab (x64) - Clean Snapshot', cmd_linux)
         self.assertNotIn('-sdl-connection-dialog', cmd_linux)
+
+        cmd_nosnd = build_rdp_command(
+            'sdl-freerdp', '/usr/bin/sdl-freerdp',
+            rdp_port=13389, guest_user='tmp', shared_dir='/tmp/share',
+            mode='dev', arch='x86_64', os_name='linux', enable_sound=False,
+        )
+        self.assertFalse(any(a.startswith('/sound') for a in cmd_nosnd))
+
+    def test_rdp_fallback_plan_linux_vs_darwin(self):
+        with mock.patch('shutil.which', side_effect=lambda x: '/usr/bin/xfreerdp' if x == 'xfreerdp' else None):
+            linux_plan = _rdp_fallback_plan(
+                'sdl-freerdp', '/usr/bin/sdl-freerdp',
+                base_env={'WAYLAND_DISPLAY': 'wayland-0'}, os_name='linux',
+            )
+            labels = [item[0] for item in linux_plan]
+            self.assertEqual(labels, ['primary', 'sdl-x11', 'xfreerdp', 'no-sound'])
+            self.assertEqual(linux_plan[0][3]['SDL_VIDEODRIVER'], 'wayland')
+            self.assertEqual(linux_plan[1][3]['SDL_VIDEODRIVER'], 'x11')
+            self.assertFalse(linux_plan[-1][4])
+
+            mac_plan = _rdp_fallback_plan(
+                'sdl-freerdp', '/opt/bin/sdl-freerdp',
+                base_env={}, os_name='darwin',
+            )
+            self.assertEqual([item[0] for item in mac_plan], ['primary'])
+
+    def test_run_viewer_attempt_only_emits_connected_when_stable(self):
+        with tempfile.TemporaryDirectory() as td:
+            log_p = Path(td) / 'viewer.log'
+            connected = []
+            rc, _ = _run_viewer_attempt(
+                [sys.executable, '-c', 'import sys; print("boom"); sys.exit(2)'],
+                dict(os.environ), rdp_pw=None, log_path=log_p,
+                on_connected=lambda: connected.append(True), stable_s=0.4,
+            )
+            self.assertEqual(rc, 2)
+            self.assertEqual(connected, [])
+            self.assertIn('boom', log_p.read_text(encoding='utf-8'))
+
+    def test_launch_gui_session_emits_error_on_preflight_failure(self):
+        with tempfile.TemporaryDirectory() as td:
+            args = build_parser().parse_args(['gui', '--mode', 'dev'])
+            events = []
+            with mock.patch('winlab.gui.active_machines', return_value=[{'pid': 123, 'executable': 'qemu'}]):
+                with self.assertRaises(LabError):
+                    launch_gui_session(
+                        args, Path(td),
+                        progress_cb=lambda s, t, d='': events.append((s, t, d)),
+                        use_dialogs=False,
+                    )
+            self.assertEqual(events[0][0], 'preflight')
+            self.assertEqual(events[-1][0], 'error')
+            self.assertIn('Another VM or emulator', events[-1][2])
+
+    def test_ui_helpers_and_i18n(self):
+        with mock.patch.dict(os.environ, {'WINLAB_UI_LANG': '', 'LC_ALL': '', 'LC_MESSAGES': '', 'LANG': 'zh_CN.UTF-8'}):
+            self.assertEqual(detect_ui_lang('auto'), 'zh')
+            self.assertEqual(detect_ui_lang('en'), 'en')
+        with mock.patch.dict(os.environ, {'WINLAB_UI_LANG': '', 'LC_ALL': '', 'LC_MESSAGES': '', 'LANG': 'en_US.UTF-8'}):
+            self.assertEqual(detect_ui_lang('auto'), 'en')
+        self.assertIn('另一个虚拟机', friendly_error_hint('Another owner holds lock /tmp/host.lock', 'zh'))
+        self.assertIn('Another VM', friendly_error_hint('Another owner holds lock /tmp/host.lock', 'en'))
+        self.assertIn('(12s)', localize_stage('boot_wait', 'Waiting for Windows 11 boot (12s)', 'zh'))
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            self.assertIsNone(read_baseline_summary(root))
+            bp = baseline_paths(root)
+            bp['dir'].mkdir(parents=True)
+            bp['manifest'].write_text(json.dumps({
+                'arch': 'arm64',
+                'guest_hostname': 'WIN11-ARM64',
+                'guest_user': 'tmp',
+                'windows_build': '26300.9457',
+                'baseline_size': int(13.5 * (1024 ** 3)),
+            }), encoding='utf-8')
+            summary = read_baseline_summary(root)
+            self.assertIn('WIN11-ARM64', summary)
+            self.assertIn('13.5 GiB', summary)
 
     def test_shared_dir_permissions(self):
         with tempfile.TemporaryDirectory() as td:
